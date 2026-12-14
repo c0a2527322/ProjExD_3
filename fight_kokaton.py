@@ -1,3 +1,4 @@
+import math
 import os
 import random
 import sys
@@ -56,6 +57,7 @@ class Bird:
         self.img = __class__.imgs[(+5, 0)]
         self.rct: pg.Rect = self.img.get_rect()
         self.rct.center = xy
+        self.dire = (+5, 0)  # デフォルトの向き（右向き）
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -82,6 +84,7 @@ class Bird:
             self.rct.move_ip(-sum_mv[0], -sum_mv[1])
         if not (sum_mv[0] == 0 and sum_mv[1] == 0):
             self.img = __class__.imgs[tuple(sum_mv)]
+            self.dire = tuple(sum_mv)
         screen.blit(self.img, self.rct)
 
 
@@ -94,11 +97,14 @@ class Beam:
         ビーム画像Surfaceを生成する
         引数 bird：ビームを放つこうかとん（Birdインスタンス）
         """
-        self.img = pg.image.load("fig/beam.png")
+        self.vx, self.vy = bird.dire
+        angle = math.degrees(math.atan2(-self.vy, self.vx))
+        self.img = pg.transform.rotozoom(
+            pg.image.load("fig/beam.png"), angle, 1.0
+        )
         self.rct = self.img.get_rect()
-        self.rct.centery = bird.rct.centery
-        self.rct.left = bird.rct.right
-        self.vx, self.vy = +5, 0
+        self.rct.centerx = bird.rct.centerx + bird.rct.width * self.vx // 5
+        self.rct.centery = bird.rct.centery + bird.rct.height * self.vy // 5
 
     def update(self, screen: pg.Surface):
         """
@@ -191,6 +197,38 @@ class Explosion:
             screen.blit(self.imgs[(self.life // 5) % 2], self.rct)
 
 
+class Barrier:
+    """
+    こうかとんの周囲に展開する防御バリアに関するクラス
+    """
+    def __init__(self, bird: "Bird", life: int = 150):
+        """
+        半透明の円形バリアSurfaceを生成し，こうかとんの中心に配置する
+        引数1 bird：バリアを展開するこうかとん（Birdインスタンス）
+        引数2 life：バリアの持続フレーム数（デフォルト150）
+        """
+        rad = max(bird.rct.width, bird.rct.height) // 2 + 20
+        self.img = pg.Surface((rad * 2, rad * 2), pg.SRCALPHA)
+        pg.draw.circle(self.img, (0, 200, 255, 80), (rad, rad), rad)
+        pg.draw.circle(self.img, (0, 255, 255, 220), (rad, rad), rad, 4)
+        self.rct = self.img.get_rect()
+        self.rct.center = bird.rct.center
+        self.life = life
+
+    def update(self, bird: "Bird", screen: pg.Surface):
+        """
+        バリアをこうかとんに追従させ，持続時間を減算して描画する
+        引数1 bird：追従対象のこうかとん（Birdインスタンス）
+        引数2 screen：画面Surface
+        """
+        self.life -= 1
+        self.rct.center = bird.rct.center
+        if self.life > 0:
+            # 終了直前は点滅させて通知する
+            if self.life > 40 or (self.life // 5) % 2 == 0:
+                screen.blit(self.img, self.rct)
+
+
 def main():
     pg.display.set_caption("たたかえ！こうかとん")
     screen = pg.display.set_mode((WIDTH, HEIGHT))    
@@ -200,6 +238,9 @@ def main():
     beams: list[Beam] = []  # 複数のビームインスタンスを管理するリスト
     explosions: list[Explosion] = []  # 爆発エフェクトを管理するリスト
     score = Score()
+    barrier: Barrier | None = None  # 展開中のバリア（未展開時はNone）
+    barrier_stock = 3  # バリアの残り使用回数
+    barrier_fonto = pg.font.Font(None, 40)
     clock = pg.time.Clock()
     tmr = 0
     while True:
@@ -209,7 +250,27 @@ def main():
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
                 # スペースキー押下でBeamクラスのインスタンス生成しリストに追加
                 beams.append(Beam(bird))
+            if (
+                event.type == pg.KEYDOWN
+                and event.key in (pg.K_LSHIFT, pg.K_RSHIFT)
+                and barrier is None
+                and barrier_stock > 0
+            ):
+                # Shiftキー押下でバリアを展開する
+                barrier = Barrier(bird)
+                barrier_stock -= 1
         screen.blit(bg_img, [0, 0])
+
+        if barrier is not None:
+            barrier.rct.center = bird.rct.center
+            for i, bomb in enumerate(bombs):
+                if barrier.rct.colliderect(bomb.rct):
+                    # バリアに接触した爆弾を撃墜する
+                    bombs[i] = None
+                    explosions.append(Explosion(bomb))
+                    bird.change_img(6, screen)
+                    score.value += 1
+            bombs = [bomb for bomb in bombs if bomb is not None]
         
         for bomb in bombs:
             if bird.rct.colliderect(bomb.rct):
@@ -239,6 +300,10 @@ def main():
 
         key_lst = pg.key.get_pressed()
         bird.update(key_lst, screen)
+        if barrier is not None:
+            barrier.update(bird, screen)
+            if barrier.life <= 0:
+                barrier = None
         for beam in beams:
             beam.update(screen)
         beams = [beam for beam in beams if check_bound(beam.rct) == (True, True)]
@@ -248,6 +313,10 @@ def main():
         for exp in explosions:
             exp.update(screen)
         score.update(screen)
+        barrier_txt = barrier_fonto.render(
+            f"Barrier: {barrier_stock} [Shift]", True, (0, 128, 255)
+        )
+        screen.blit(barrier_txt, (WIDTH - 280, HEIGHT - 65))
         pg.display.update()
         tmr += 1
         clock.tick(50)
