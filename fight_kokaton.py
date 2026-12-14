@@ -165,6 +165,32 @@ class Score:
         screen.blit(self.img, self.rct)
 
 
+class Explosion:
+    """
+    爆弾打ち落とし時の爆発エフェクトに関するクラス
+    """
+    def __init__(self, bomb: Bomb):
+        """
+        爆発画像のSurfaceリスト，座標，表示時間を設定する
+        引数 bomb：爆発した爆弾（Bombインスタンス）
+        """
+        img = pg.image.load("fig/explosion.gif")
+        self.imgs = [img, pg.transform.flip(img, True, True)]
+        self.rct = self.imgs[0].get_rect()
+        self.rct.center = bomb.rct.center
+        self.life = 30
+
+    def update(self, screen: pg.Surface):
+        """
+        爆発経過時間lifeを減算し，交互に画像を切り替えて爆発を描画する
+        引数 screen：画面Surface
+        """
+        self.life -= 1
+        if self.life > 0:
+            # 5フレームごとに画像を切り替えてチラつきを抑える
+            screen.blit(self.imgs[(self.life // 5) % 2], self.rct)
+
+
 def main():
     pg.display.set_caption("たたかえ！こうかとん")
     screen = pg.display.set_mode((WIDTH, HEIGHT))    
@@ -172,6 +198,7 @@ def main():
     bird = Bird((300, 200))
     bombs = [Bomb((255, 0, 0), 10) for _ in range(NUM_OF_BOMBS)]
     beams: list[Beam] = []  # 複数のビームインスタンスを管理するリスト
+    explosions: list[Explosion] = []  # 爆発エフェクトを管理するリスト
     score = Score()
     clock = pg.time.Clock()
     tmr = 0
@@ -202,6 +229,7 @@ def main():
                         # ビームと爆弾が衝突したら，双方を消滅させる
                         beams[j] = None
                         bombs[i] = None
+                        explosions.append(Explosion(bomb))
                         bird.change_img(6, screen)
                         score.value += 1
                         pg.display.update()
@@ -216,6 +244,9 @@ def main():
         beams = [beam for beam in beams if check_bound(beam.rct) == (True, True)]
         for bomb in bombs:
             bomb.update(screen)
+        explosions = [exp for exp in explosions if exp.life > 0]
+        for exp in explosions:
+            exp.update(screen)
         score.update(screen)
         pg.display.update()
         tmr += 1
